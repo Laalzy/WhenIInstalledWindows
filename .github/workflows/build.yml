@@ -13,14 +13,33 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Publish
+      - name: Publish Standalone (Compressed)
         run: >
           dotnet publish -c Release -r win-x64
           --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -o publish/standalone
+        shell: pwsh
+
+      - name: Publish Lite (Requires .NET 8)
+        run: >
+          dotnet publish -c Release -r win-x64
+          --self-contained false
+          -p:PublishSingleFile=true
+          -o publish/lite
+        shell: pwsh
+
+      - name: Rename binaries
+        run: |
+          Move-Item publish/standalone/WIIW.exe publish/WIIW-standalone.exe
+          Move-Item publish/lite/WIIW.exe publish/WIIW-lite.exe
+        shell: pwsh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: WIIW
-          path: bin/Release/net8.0-windows/win-x64/publish/WIIW.exe
+          name: WIIW-releases
+          path: |
+            publish/WIIW-standalone.exe
+            publish/WIIW-lite.exe
