@@ -162,7 +162,6 @@ internal sealed class InstallDateForm : Form
         }
         catch (ManagementException)
         {
-            // WMI недоступен
         }
         return null;
     }
