@@ -30,18 +30,20 @@ internal sealed class InstallDateForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(600, 340);
+        ClientSize = new Size(600, 380);
         Font = new Font("Segoe UI", 10f);
 
         var registryDate = TryReadFromRegistry();
         var wmiDate = TryReadFromWmi();
-        var mostReliable = PickEarliest(registryDate, wmiDate);
+        var sourceOsDate = TryReadFromSetupSourceOs();
+        
+        var absoluteEarliest = PickEarliest(PickEarliest(registryDate, wmiDate), sourceOsDate);
 
         var table = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 8,
+            RowCount = 9,
             Padding = new Padding(16)
         };
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
@@ -51,9 +53,10 @@ internal sealed class InstallDateForm : Form
         AddRow(table, 1, "Architecture:", Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit");
         AddRow(table, 2, "Install date (registry):", FormatDate(registryDate));
         AddRow(table, 3, "Install date (WMI):", FormatDate(wmiDate));
-        AddRow(table, 4, "Likely original install:", FormatDate(mostReliable));
-        AddRow(table, 5, "BIOS release date:", GetBiosDate() ?? "unavailable");
-        AddRow(table, 6, "Time since last boot:", GetUptimeText());
+        AddRow(table, 4, "Earliest install (Source OS):", FormatDate(sourceOsDate));
+        AddRow(table, 5, "Absolute earliest detected:", FormatDate(absoluteEarliest));
+        AddRow(table, 6, "BIOS release date:", GetBiosDate() ?? "unavailable");
+        AddRow(table, 7, "Time since last boot:", GetUptimeText());
 
         var copyButton = new Button
         {
@@ -97,7 +100,7 @@ internal sealed class InstallDateForm : Form
         sb.AppendLine(new string('-', 40));
         foreach (var kvp in _reportData)
         {
-            sb.AppendLine($"{kvp.Key,-26} {kvp.Value}");
+            sb.AppendLine($"{kvp.Key,-30} {kvp.Value}");
         }
         
         try
@@ -204,5 +207,40 @@ internal sealed class InstallDateForm : Form
         {
         }
         return null;
+    }
+
+    private static DateTimeOffset? TryReadFromSetupSourceOs()
+    {
+        try
+        {
+            using var setupKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\Setup");
+            if (setupKey == null) return null;
+
+            DateTimeOffset? oldestDate = null;
+            foreach (var subKeyName in setupKey.GetSubKeyNames())
+            {
+                if (!subKeyName.StartsWith("Source OS", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                using var sourceOsKey = setupKey.OpenSubKey(subKeyName + @"\Microsoft\Windows NT\CurrentVersion");
+                if (sourceOsKey?.GetValue(RegistryValueName) is int seconds)
+                {
+                    try
+                    {
+                        var date = DateTimeOffset.FromUnixTimeSeconds(seconds);
+                        if (oldestDate == null || date < oldestDate)
+                            oldestDate = date;
+                    }
+                    catch (ArgumentOutOfRangeException)
+                    {
+                    }
+                }
+            }
+            return oldestDate;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }
