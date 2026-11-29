@@ -22,21 +22,23 @@ internal sealed class InstallDateForm : Form
     private const string RegistryValueName = "InstallDate";
 
     private readonly Dictionary<string, string> _reportData = new();
+    private readonly Font _boldFont = new("Segoe UI", 10f, FontStyle.Bold);
 
     public InstallDateForm()
     {
-        Text = "When i installed windows?";
+        Text = "When I Installed Windows?";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(600, 380);
         Font = new Font("Segoe UI", 10f);
 
         var registryDate = TryReadFromRegistry();
         var wmiDate = TryReadFromWmi();
         var sourceOsDate = TryReadFromSetupSourceOs();
-        
+
         var absoluteEarliest = PickEarliest(PickEarliest(registryDate, wmiDate), sourceOsDate);
 
         var table = new TableLayoutPanel
@@ -67,8 +69,17 @@ internal sealed class InstallDateForm : Form
         };
         copyButton.Click += (_, _) => CopyReportToClipboard();
 
-        Controls.Add(table);
         Controls.Add(copyButton);
+        Controls.Add(table);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _boldFont.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private void AddRow(TableLayoutPanel table, int row, string label, string value)
@@ -89,20 +100,20 @@ internal sealed class InstallDateForm : Form
             AutoSize = true,
             Anchor = AnchorStyles.Left,
             Padding = new Padding(0, 6, 0, 6),
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold)
+            Font = _boldFont
         }, 1, row);
     }
 
     private void CopyReportToClipboard()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("When i installed windows? Report");
+        sb.AppendLine("When I Installed Windows? Report");
         sb.AppendLine(new string('-', 40));
         foreach (var kvp in _reportData)
         {
             sb.AppendLine($"{kvp.Key,-30} {kvp.Value}");
         }
-        
+
         try
         {
             Clipboard.SetText(sb.ToString());
@@ -113,6 +124,9 @@ internal sealed class InstallDateForm : Form
             MessageBox.Show($"Failed to copy report: {ex.Message}", "WIIW", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
+
+    private static RegistryKey OpenLocalMachine64() =>
+        RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
 
     private static string FormatDate(DateTimeOffset? value)
     {
@@ -130,7 +144,8 @@ internal sealed class InstallDateForm : Form
 
     private static string? GetProductName()
     {
-        using var key = Registry.LocalMachine.OpenSubKey(RegistryKeyPath);
+        using var baseKey = OpenLocalMachine64();
+        using var key = baseKey.OpenSubKey(RegistryKeyPath);
         if (key?.GetValue("ProductName") is not string name)
             return null;
 
@@ -138,14 +153,19 @@ internal sealed class InstallDateForm : Form
         var build = key.GetValue("CurrentBuildNumber") as string;
         var ubr = key.GetValue("UBR") is int ubrValue ? ubrValue.ToString() : null;
 
+        if (int.TryParse(build, out var buildNumber) && buildNumber >= 22000)
+        {
+            name = name.Replace("Windows 10", "Windows 11", StringComparison.OrdinalIgnoreCase);
+        }
+
         var parts = new List<string> { name };
         if (!string.IsNullOrEmpty(displayVersion)) parts.Add(displayVersion);
-        
+
         if (!string.IsNullOrEmpty(build))
         {
             parts.Add(string.IsNullOrEmpty(ubr) ? $"build {build}" : $"build {build}.{ubr}");
         }
-        
+
         return string.Join(", ", parts);
     }
 
@@ -154,12 +174,16 @@ internal sealed class InstallDateForm : Form
         try
         {
             using var searcher = new ManagementObjectSearcher("SELECT ReleaseDate FROM Win32_BIOS");
-            foreach (var bios in searcher.Get())
+            using var results = searcher.Get();
+            foreach (var bios in results)
             {
-                if (bios["ReleaseDate"] is string raw)
+                using (bios)
                 {
-                    var dt = ManagementDateTimeConverter.ToDateTime(raw);
-                    return dt.ToString("yyyy-MM-dd");
+                    if (bios["ReleaseDate"] is string raw)
+                    {
+                        var dt = ManagementDateTimeConverter.ToDateTime(raw);
+                        return dt.ToString("yyyy-MM-dd");
+                    }
                 }
             }
         }
@@ -177,8 +201,9 @@ internal sealed class InstallDateForm : Form
 
     private static DateTimeOffset? TryReadFromRegistry()
     {
-        using var key = Registry.LocalMachine.OpenSubKey(RegistryKeyPath);
-        if (key?.GetValue(RegistryValueName) is not int seconds)
+        using var baseKey = OpenLocalMachine64();
+        using var key = baseKey.OpenSubKey(RegistryKeyPath);
+        if (key?.GetValue(RegistryValueName) is not int seconds || seconds <= 0)
             return null;
         try
         {
@@ -194,13 +219,16 @@ internal sealed class InstallDateForm : Form
     {
         try
         {
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT InstallDate FROM Win32_OperatingSystem");
-            foreach (var os in searcher.Get())
+            using var searcher = new ManagementObjectSearcher("SELECT InstallDate FROM Win32_OperatingSystem");
+            using var results = searcher.Get();
+            foreach (var os in results)
             {
-                if (os["InstallDate"] is not string raw)
-                    continue;
-                return new DateTimeOffset(ManagementDateTimeConverter.ToDateTime(raw));
+                using (os)
+                {
+                    if (os["InstallDate"] is not string raw)
+                        continue;
+                    return new DateTimeOffset(ManagementDateTimeConverter.ToDateTime(raw));
+                }
             }
         }
         catch (ManagementException)
@@ -213,7 +241,8 @@ internal sealed class InstallDateForm : Form
     {
         try
         {
-            using var setupKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\Setup");
+            using var baseKey = OpenLocalMachine64();
+            using var setupKey = baseKey.OpenSubKey(@"SYSTEM\Setup");
             if (setupKey == null) return null;
 
             DateTimeOffset? oldestDate = null;
@@ -222,8 +251,18 @@ internal sealed class InstallDateForm : Form
                 if (!subKeyName.StartsWith("Source OS", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                using var sourceOsKey = setupKey.OpenSubKey(subKeyName + @"\Microsoft\Windows NT\CurrentVersion");
-                if (sourceOsKey?.GetValue(RegistryValueName) is int seconds)
+                using var sourceOsKey = setupKey.OpenSubKey(subKeyName);
+                if (sourceOsKey == null)
+                    continue;
+
+                var rawValue = sourceOsKey.GetValue(RegistryValueName);
+                if (rawValue is not int)
+                {
+                    using var nestedKey = sourceOsKey.OpenSubKey(@"Microsoft\Windows NT\CurrentVersion");
+                    rawValue = nestedKey?.GetValue(RegistryValueName);
+                }
+
+                if (rawValue is int seconds && seconds > 0)
                 {
                     try
                     {
