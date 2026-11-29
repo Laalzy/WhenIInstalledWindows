@@ -2,9 +2,7 @@
 
 A simple, lightweight Windows utility to check when your OS was actually installed.
 
-<img width="602" height="416" alt="image" src="https://github.com/user-attachments/assets/ca33225d-7710-4a87-8cc6-8e0279bd9873" />
-
-
+<img width="602" height="442" alt="image" src="https://github.com/user-attachments/assets/73822c84-9c98-49b1-8820-b833c5de6b25" />
 
 ## Why?
 Major Windows feature updates overwrite the standard installation date in the registry and WMI. Wiiw checks the current registry, WMI, and hidden `SYSTEM\Setup\Source OS` upgrade history keys to find when Windows was originally installed.
