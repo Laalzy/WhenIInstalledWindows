@@ -25,7 +25,7 @@ internal sealed class InstallDateForm : Form
 
     public InstallDateForm()
     {
-        Text = "When i installed windows? (WIIW)";
+        Text = "When i installed windows?";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -93,7 +93,7 @@ internal sealed class InstallDateForm : Form
     private void CopyReportToClipboard()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("When i installed windows? (WIIW) Report");
+        sb.AppendLine("When i installed windows? Report");
         sb.AppendLine(new string('-', 40));
         foreach (var kvp in _reportData)
         {
