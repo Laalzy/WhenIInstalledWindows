@@ -1,5 +1,6 @@
 using System.Management;
 using System.Drawing;
+using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -20,14 +21,16 @@ internal sealed class InstallDateForm : Form
     private const string RegistryKeyPath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     private const string RegistryValueName = "InstallDate";
 
+    private readonly Dictionary<string, string> _reportData = new();
+
     public InstallDateForm()
     {
-        Text = "When i installed windows?";
+        Text = "When i installed windows? (WIIW)";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(560, 240);
+        ClientSize = new Size(600, 340);
         Font = new Font("Segoe UI", 10f);
 
         var registryDate = TryReadFromRegistry();
@@ -38,23 +41,37 @@ internal sealed class InstallDateForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 5,
+            RowCount = 8,
             Padding = new Padding(16)
         };
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
 
         AddRow(table, 0, "Windows version:", GetProductName() ?? "unavailable");
-        AddRow(table, 1, "Install date (registry):", FormatDate(registryDate));
-        AddRow(table, 2, "Install date (WMI):", FormatDate(wmiDate));
-        AddRow(table, 3, "Likely original install:", FormatDate(mostReliable));
-        AddRow(table, 4, "Time since last boot:", GetUptimeText());
+        AddRow(table, 1, "Architecture:", Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit");
+        AddRow(table, 2, "Install date (registry):", FormatDate(registryDate));
+        AddRow(table, 3, "Install date (WMI):", FormatDate(wmiDate));
+        AddRow(table, 4, "Likely original install:", FormatDate(mostReliable));
+        AddRow(table, 5, "BIOS release date:", GetBiosDate() ?? "unavailable");
+        AddRow(table, 6, "Time since last boot:", GetUptimeText());
+
+        var copyButton = new Button
+        {
+            Text = "Copy report",
+            Dock = DockStyle.Bottom,
+            Height = 40,
+            FlatStyle = FlatStyle.System
+        };
+        copyButton.Click += (_, _) => CopyReportToClipboard();
 
         Controls.Add(table);
+        Controls.Add(copyButton);
     }
 
-    private static void AddRow(TableLayoutPanel table, int row, string label, string value)
+    private void AddRow(TableLayoutPanel table, int row, string label, string value)
     {
+        _reportData[label] = value;
+
         table.Controls.Add(new Label
         {
             Text = label,
@@ -71,6 +88,27 @@ internal sealed class InstallDateForm : Form
             Padding = new Padding(0, 6, 0, 6),
             Font = new Font("Segoe UI", 10f, FontStyle.Bold)
         }, 1, row);
+    }
+
+    private void CopyReportToClipboard()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("When i installed windows? (WIIW) Report");
+        sb.AppendLine(new string('-', 40));
+        foreach (var kvp in _reportData)
+        {
+            sb.AppendLine($"{kvp.Key,-26} {kvp.Value}");
+        }
+        
+        try
+        {
+            Clipboard.SetText(sb.ToString());
+            MessageBox.Show("Report copied to clipboard.", "WIIW", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Failed to copy report: {ex.Message}", "WIIW", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private static string FormatDate(DateTimeOffset? value)
@@ -95,11 +133,38 @@ internal sealed class InstallDateForm : Form
 
         var displayVersion = key.GetValue("DisplayVersion") as string;
         var build = key.GetValue("CurrentBuildNumber") as string;
+        var ubr = key.GetValue("UBR") is int ubrValue ? ubrValue.ToString() : null;
 
         var parts = new List<string> { name };
         if (!string.IsNullOrEmpty(displayVersion)) parts.Add(displayVersion);
-        if (!string.IsNullOrEmpty(build)) parts.Add("build " + build);
+        
+        if (!string.IsNullOrEmpty(build))
+        {
+            parts.Add(string.IsNullOrEmpty(ubr) ? $"build {build}" : $"build {build}.{ubr}");
+        }
+        
         return string.Join(", ", parts);
+    }
+
+    private static string? GetBiosDate()
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT ReleaseDate FROM Win32_BIOS");
+            foreach (var bios in searcher.Get())
+            {
+                if (bios["ReleaseDate"] is string raw)
+                {
+                    var dt = ManagementDateTimeConverter.ToDateTime(raw);
+                    return dt.ToString("yyyy-MM-dd");
+                }
+            }
+        }
+        catch (ManagementException)
+        {
+            // WMI недоступен
+        }
+        return null;
     }
 
     private static string GetUptimeText()
